@@ -11,14 +11,21 @@ State lives in state.json next to this script; the workflow commits it
 back after each run. First run (no state.json) only seeds state and
 sends nothing.
 
+Also builds videos.json (shared video list for the app/site, so every
+phone does not call YouTube separately): all uploads via YouTube Data
+API playlistItems + videos.list durations.
+
 Env:
   FIREBASE_SERVICE_ACCOUNT  service-account JSON (GitHub secret)
-  DRY_RUN=1                 detect + print, never send, never write state
+  YOUTUBE_API_KEY           YouTube Data API v3 key (GitHub secret);
+                            without it videos.json is skipped gracefully
+  DRY_RUN=1                 detect + print, never send, never write files
 """
 import json
 import os
 import re
 import sys
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -30,6 +37,8 @@ SITEMAP_URL = "https://medtoonsujoy.web.app/sitemap.xml"
 SITE = "https://medtoonsujoy.web.app"
 TOPIC = "medtoon_all"
 STATE_PATH = Path(__file__).parent / "state.json"
+VIDEOS_PATH = Path(__file__).parent / "videos.json"
+UPLOADS_PLAYLIST = "UUooOR36JFFxGp_2_7RpKLVg"
 DRY_RUN = os.environ.get("DRY_RUN") == "1"
 UA = {"User-Agent": "MedToonNotify/1.0 (+https://medtoonsujoy.web.app)"}
 
@@ -107,6 +116,82 @@ def send_fcm(title, body, url):
     r.raise_for_status()
 
 
+def _api(path, params):
+    params = dict(params, key=os.environ["YOUTUBE_API_KEY"])
+    url = "https://www.googleapis.com/youtube/v3/" + path + "?" + urllib.parse.urlencode(params)
+    return json.loads(fetch(url).decode("utf-8"))
+
+
+def _duration_sec(iso):
+    m = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", iso or "")
+    if not m:
+        return 0
+    h, mi, sec = (int(x or 0) for x in m.groups())
+    return h * 3600 + mi * 60 + sec
+
+
+def build_videos():
+    """videos.json content dict, or None when no API key / on failure."""
+    if not os.environ.get("YOUTUBE_API_KEY"):
+        print("YOUTUBE_API_KEY not set: skipping videos.json")
+        return None
+    try:
+        items, token = [], None
+        while True:
+            params = {"part": "snippet,contentDetails", "playlistId": UPLOADS_PLAYLIST,
+                      "maxResults": 50}
+            if token:
+                params["pageToken"] = token
+            data = _api("playlistItems", params)
+            for it in data.get("items", []):
+                sn = it.get("snippet", {})
+                vid = (it.get("contentDetails") or {}).get("videoId") or \
+                    (sn.get("resourceId") or {}).get("videoId")
+                if not vid or vid == EXCLUDE_VIDEO:
+                    continue
+                thumbs = sn.get("thumbnails") or {}
+                thumb = ((thumbs.get("high") or thumbs.get("medium") or
+                          thumbs.get("default") or {}).get("url")
+                         or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg")
+                items.append({
+                    "id": vid,
+                    "title": (sn.get("title") or "").strip(),
+                    "publishedAt": (it.get("contentDetails") or {}).get("videoPublishedAt")
+                                   or sn.get("publishedAt") or "",
+                    "durationSec": 0,
+                    "thumbnail": thumb,
+                })
+            token = data.get("nextPageToken")
+            if not token:
+                break
+        # durations in batches of 50
+        by_id = {v["id"]: v for v in items}
+        ids = list(by_id)
+        for i in range(0, len(ids), 50):
+            data = _api("videos", {"part": "contentDetails",
+                                   "id": ",".join(ids[i:i + 50])})
+            for it in data.get("items", []):
+                if it.get("id") in by_id:
+                    by_id[it["id"]]["durationSec"] = _duration_sec(
+                        (it.get("contentDetails") or {}).get("duration"))
+        items.sort(key=lambda v: v["publishedAt"], reverse=True)
+        # keep old updatedAt when the list is unchanged, so the workflow
+        # does not commit every 10 minutes for nothing
+        if VIDEOS_PATH.exists():
+            try:
+                old = json.loads(VIDEOS_PATH.read_text(encoding="utf-8"))
+                if old.get("videos") == items:
+                    return old
+            except Exception:
+                pass
+        from datetime import datetime, timezone
+        return {"updatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "videos": items}
+    except Exception as e:
+        print(f"videos.json build failed (keeping old file): {e}")
+        return None
+
+
 def main():
     first_run = not STATE_PATH.exists()
     state = {"lastVideoId": None, "articles": []}
@@ -133,9 +218,16 @@ def main():
                 known.add(route)
         state["articles"] = sorted(known)
 
+    videos = build_videos()
+    if videos is not None:
+        print(f"videos.json: {len(videos['videos'])} videos")
     if DRY_RUN:
-        print("[dry-run] state not written")
+        print("[dry-run] state/videos not written")
     else:
+        if videos is not None:
+            VIDEOS_PATH.write_text(
+                json.dumps(videos, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8")
         STATE_PATH.write_text(
             json.dumps(state, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8")
