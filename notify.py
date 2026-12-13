@@ -87,18 +87,64 @@ def page_title(route):
     return "MedToon by SUJOY"
 
 
-def send_fcm(title, body, url):
-    if DRY_RUN:
-        print(f"[dry-run] would send: {title} | {body} | {url}")
-        return
-    import requests
+def _creds(scopes):
     from google.oauth2 import service_account
     import google.auth.transport.requests
-
     info = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"])
     creds = service_account.Credentials.from_service_account_info(
-        info, scopes=["https://www.googleapis.com/auth/firebase.messaging"])
+        info, scopes=scopes)
     creds.refresh(google.auth.transport.requests.Request())
+    return info, creds
+
+
+def write_notification(ntype, title_bn, title_en, body, url):
+    """Broadcast doc in Firestore `notifications` (uid='all') so the
+    in-app bell shows it too. Same schema as the site's
+    createNotification(). Failure is logged, never raised: the push
+    still counts."""
+    try:
+        import requests
+        from datetime import datetime, timezone
+        info, creds = _creds(["https://www.googleapis.com/auth/datastore"])
+        project = info["project_id"]
+        s = lambda v: {"stringValue": v}
+        fields = {
+            "uid": s("all"),
+            "type": s(ntype),
+            "title": s(title_bn),
+            "titleBn": s(title_bn),
+            "titleEn": s(title_en),
+            "body": s(body),
+            "bodyBn": s(body),
+            "bodyEn": s(body),
+            "url": s(url),
+            "read": {"booleanValue": False},
+            "readBy": {"arrayValue": {"values": []}},
+            "createdAt": {"timestampValue": datetime.now(timezone.utc)
+                          .strftime("%Y-%m-%dT%H:%M:%SZ")},
+        }
+        r = requests.post(
+            f"https://firestore.googleapis.com/v1/projects/{project}"
+            "/databases/(default)/documents/notifications",
+            headers={"Authorization": f"Bearer {creds.token}",
+                     "Content-Type": "application/json"},
+            json={"fields": fields}, timeout=30)
+        print(f"Firestore notification {r.status_code}")
+        r.raise_for_status()
+    except Exception as e:
+        print(f"Firestore notification failed (push unaffected): {e}")
+
+
+def send_fcm(title, body, url, ntype="broadcast", title_en=None):
+    if DRY_RUN:
+        print(f"[dry-run] would send: {title} | {body} | {url}")
+        print(f"[dry-run] would write Firestore notifications doc: "
+              f"uid=all type={ntype} titleBn={title!r} "
+              f"titleEn={title_en or title!r} bodyBn/bodyEn={body!r} url={url}")
+        return
+    import requests
+    info, creds = _creds(
+        ["https://www.googleapis.com/auth/firebase.messaging"])
     project = info["project_id"]
     payload = {"message": {
         "topic": TOPIC,
@@ -114,6 +160,7 @@ def send_fcm(title, body, url):
         json=payload, timeout=30)
     print(f"FCM {r.status_code}: {r.text[:200]}")
     r.raise_for_status()
+    write_notification(ntype, title, title_en or title, body, url)
 
 
 def _api(path, params):
@@ -208,13 +255,15 @@ def main():
     else:
         if vid and vid != state.get("lastVideoId"):
             send_fcm("নতুন ভিডিও এসেছে 🎬", vtitle,
-                     f"https://www.youtube.com/watch?v={vid}")
+                     f"https://www.youtube.com/watch?v={vid}",
+                     ntype="video", title_en="New video is here 🎬")
             state["lastVideoId"] = vid
         known = set(state.get("articles", []))
         for route in routes:
             if route not in known:
                 send_fcm("নতুন আর্টিকেল এসেছে 📖", page_title(route),
-                         SITE + route)
+                         SITE + route,
+                         ntype="article", title_en="New article is here 📖")
                 known.add(route)
         state["articles"] = sorted(known)
 
