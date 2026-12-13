@@ -28,16 +28,17 @@ jobs:
       - name: Check and notify
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: python notify.py
 
       - name: Commit state if changed
         run: |
-          if [ -n "$(git status --porcelain state.json)" ]; then
+          if [ -n "$(git status --porcelain state.json videos.json)" ]; then
             git config user.name "medtoon-notify[bot]"
             git config user.email "medtoon-notify[bot]@users.noreply.github.com"
-            git add state.json
-            git commit -m "Update notification state"
+            git add state.json videos.json
+            git commit -m "Update notification state and video list"
             git push
           else
-            echo "state unchanged"
+            echo "state/videos unchanged"
           fi
