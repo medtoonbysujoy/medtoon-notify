@@ -245,12 +245,20 @@ def main():
     if not first_run:
         state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
 
-    vid, vtitle = latest_video()
-    routes = article_routes()
-    print(f"latest video: {vid} {vtitle!r}; articles in sitemap: {len(routes)}")
+    try:
+        vid, vtitle = latest_video()
+    except Exception as e:
+        print(f"video check failed, will retry next run: {e}")
+        vid, vtitle = None, ""
+    try:
+        routes = article_routes()
+    except Exception as e:
+        print(f"article check failed, will retry next run: {e}")
+        routes = None
+    print(f"latest video: {vid} {vtitle!r}; articles in sitemap: {len(routes) if routes is not None else 'unknown'}")
 
     if first_run:
-        state = {"lastVideoId": vid, "articles": routes}
+        state = {"lastVideoId": vid, "articles": routes if routes is not None else []}
         print("first run: state seeded, nothing sent")
     else:
         if vid and vid != state.get("lastVideoId"):
@@ -258,14 +266,15 @@ def main():
                      f"https://www.youtube.com/watch?v={vid}",
                      ntype="video", title_en="New video is here 🎬")
             state["lastVideoId"] = vid
-        known = set(state.get("articles", []))
-        for route in routes:
-            if route not in known:
-                send_fcm("নতুন আর্টিকেল এসেছে 📖", page_title(route),
-                         SITE + route,
-                         ntype="article", title_en="New article is here 📖")
-                known.add(route)
-        state["articles"] = sorted(known)
+        if routes is not None:
+            known = set(state.get("articles", []))
+            for route in routes:
+                if route not in known:
+                    send_fcm("নতুন আর্টিকেল এসেছে 📖", page_title(route),
+                             SITE + route,
+                             ntype="article", title_en="New article is here 📖")
+                    known.add(route)
+            state["articles"] = sorted(known)
 
     videos = build_videos()
     if videos is not None:
