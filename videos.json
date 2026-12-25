@@ -1,6 +1,13 @@
 {
-  "updatedAt": "2026-12-25T10:26:04Z",
+  "updatedAt": "2026-12-25T12:10:59Z",
   "videos": [
+    {
+      "id": "LtodY5aMFbo",
+      "title": "Cholinergic Agonists বাংলায় A to Z | Direct vs Indirect Acting | MBBS Pharmacology",
+      "publishedAt": "2026-12-25T12:07:11Z",
+      "durationSec": 603,
+      "thumbnail": "https://i.ytimg.com/vi/LtodY5aMFbo/hqdefault.jpg"
+    },
     {
       "id": "M9lrrBoBBq0",
       "title": "Cholinergic Antagonists বাংলায় A to Z | Atropine থেকে Succinylcholine | Pharmacology",
