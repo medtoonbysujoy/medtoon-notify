@@ -1,6 +1,13 @@
 {
-  "updatedAt": "2026-12-27T02:00:49Z",
+  "updatedAt": "2026-12-27T11:01:05Z",
   "videos": [
+    {
+      "id": "TLCnATq-fB4",
+      "title": "G protein coupled receptor কীভাবে কাজ করে | How G protein coupled receptor works | MBBS Pharmacology",
+      "publishedAt": "2026-12-27T11:00:10Z",
+      "durationSec": 683,
+      "thumbnail": "https://i.ytimg.com/vi/TLCnATq-fB4/hqdefault.jpg"
+    },
     {
       "id": "HKTfxg6XyFY",
       "title": "Autonomic Pharmacology Part 3 | Cholinergic Receptors বাংলায় A to Z",
